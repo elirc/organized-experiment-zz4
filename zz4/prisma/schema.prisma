@@ -1,0 +1,217 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  SECURITY
+  PROCUREMENT
+  HR
+  COMPLIANCE
+  IT
+  ADMIN
+}
+
+enum RequestCategory {
+  ACCESS
+  PURCHASE
+  ONBOARDING
+  POLICY_EXCEPTION
+}
+
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum TemplateVersionStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ApprovalActorKind {
+  MANAGER
+  ROLE
+}
+
+enum RequestStageStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SKIPPED
+}
+
+enum ApprovalAction {
+  APPROVE
+  REJECT
+}
+
+enum AuditEntityType {
+  REQUEST
+  REQUEST_STAGE
+  TEMPLATE
+  SESSION
+  NOTIFICATION_JOB
+}
+
+enum NotificationJobStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+model User {
+  id                 String             @id @default(cuid())
+  email              String             @unique
+  name               String
+  role               Role
+  passwordHash       String
+  managerId          String?
+  manager            User?              @relation("ManagerReports", fields: [managerId], references: [id])
+  directReports      User[]             @relation("ManagerReports")
+  submittedRequests  Request[]          @relation("SubmittedBy")
+  subjectRequests    Request[]          @relation("SubjectUser")
+  approvalDecisions  ApprovalDecision[]
+  assignedStages     RequestStage[]     @relation("ResolvedApprover")
+  auditLogs          AuditLog[]
+  createdTemplates   RequestTemplate[]  @relation("TemplateCreatedBy")
+  createdVersions    TemplateVersion[]  @relation("VersionCreatedBy")
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+}
+
+model RequestTemplate {
+  id          String            @id @default(cuid())
+  key         String            @unique
+  name        String
+  category    RequestCategory
+  description String
+  isActive    Boolean           @default(true)
+  createdById String
+  createdBy   User              @relation("TemplateCreatedBy", fields: [createdById], references: [id])
+  versions    TemplateVersion[]
+  requests    Request[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model TemplateVersion {
+  id                 String                @id @default(cuid())
+  templateId         String
+  template           RequestTemplate       @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  versionNumber      Int
+  status             TemplateVersionStatus @default(DRAFT)
+  formDefinition     Json
+  workflowDefinition Json
+  publishedAt        DateTime?
+  createdById        String
+  createdBy          User                  @relation("VersionCreatedBy", fields: [createdById], references: [id])
+  requests           Request[]
+  createdAt          DateTime              @default(now())
+
+  @@unique([templateId, versionNumber])
+}
+
+model Request {
+  id                String            @id @default(cuid())
+  requestNumber     Int               @unique @default(autoincrement())
+  title             String
+  summary           String?
+  category          RequestCategory
+  status            RequestStatus     @default(DRAFT)
+  templateId        String
+  template          RequestTemplate   @relation(fields: [templateId], references: [id])
+  templateVersionId String
+  templateVersion   TemplateVersion   @relation(fields: [templateVersionId], references: [id])
+  submitterId       String
+  submitter         User              @relation("SubmittedBy", fields: [submitterId], references: [id])
+  subjectUserId     String?
+  subjectUser       User?             @relation("SubjectUser", fields: [subjectUserId], references: [id])
+  formData          Json
+  currentStageIndex Int               @default(0)
+  submittedAt       DateTime?
+  finalizedAt       DateTime?
+  stages            RequestStage[]
+  auditLogs         AuditLog[]
+  notificationJobs  NotificationJob[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([submitterId, createdAt])
+  @@index([status, category])
+}
+
+model RequestStage {
+  id                 String             @id @default(cuid())
+  requestId          String
+  request            Request            @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  sequence           Int
+  name               String
+  actorKind          ApprovalActorKind
+  requiredRole       Role?
+  resolvedApproverId String?
+  resolvedApprover   User?              @relation("ResolvedApprover", fields: [resolvedApproverId], references: [id])
+  minApprovals       Int                @default(1)
+  status             RequestStageStatus @default(PENDING)
+  conditionSummary   String?
+  decidedAt          DateTime?
+  decisions          ApprovalDecision[]
+  createdAt          DateTime           @default(now())
+
+  @@unique([requestId, sequence])
+  @@index([status, requiredRole, sequence])
+  @@index([resolvedApproverId, status])
+}
+
+model ApprovalDecision {
+  id        String         @id @default(cuid())
+  stageId    String
+  stage      RequestStage   @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  actorId    String
+  actor      User           @relation(fields: [actorId], references: [id])
+  action     ApprovalAction
+  comment    String?
+  createdAt  DateTime       @default(now())
+}
+
+model AuditLog {
+  id         String          @id @default(cuid())
+  entityType AuditEntityType
+  entityId   String
+  action     String
+  actorId    String?
+  actor      User?           @relation(fields: [actorId], references: [id])
+  requestId  String?
+  request    Request?        @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  metadata   Json?
+  createdAt  DateTime        @default(now())
+
+  @@index([entityType, entityId, createdAt])
+  @@index([requestId, createdAt])
+}
+
+model NotificationJob {
+  id          String                @id @default(cuid())
+  requestId   String
+  request     Request               @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  kind        String
+  payload     Json
+  status      NotificationJobStatus @default(PENDING)
+  attempts    Int                   @default(0)
+  lastError   String?
+  processedAt DateTime?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([status, createdAt])
+}
