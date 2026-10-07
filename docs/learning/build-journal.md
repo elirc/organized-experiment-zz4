@@ -1,102 +1,129 @@
 # Build Journal
 
-## Stage 1 — Architecture lock
-- Built: the core shape of the system before scaffolding.
-- Decisions made: use Next.js, Prisma, PostgreSQL, REST, a shared `Request` aggregate, versioned template definitions, and explicit service/repository boundaries.
-- Why: the app is backend-heavy CRUD with workflow state, so the main risk was hidden business logic and brittle request-type sprawl.
+This journal records the build stages, the major decisions, and the PR slices. The "Review notes" were added afterwards. They compare each stage with the code that exists in this repository, and they are based only on reading that code. Paths are relative to the repository root, with source under `zz4/`.
 
-## Stage 2 — Persistence and auth backbone
-- Built: [prisma/schema.prisma](/c:/Users/Owner/Desktop/zz4/prisma/schema.prisma), [prisma/seed.ts](/c:/Users/Owner/Desktop/zz4/prisma/seed.ts), [src/lib/db.ts](/c:/Users/Owner/Desktop/zz4/src/lib/db.ts), [src/lib/auth/session.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/session.ts), and [src/lib/auth/permissions.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/permissions.ts).
-- Decisions made: cookie-backed signed sessions instead of bringing in a larger auth framework; explicit role permissions from day one.
-- Why: the teaching goal is to show the auth/session boundary directly in code, not hide it in framework defaults.
+## Stage 1: Architecture lock
+- **Built:** The system shape: Next.js, Prisma, PostgreSQL, and REST; a shared `Request` aggregate; versioned templates; separate services and repositories.
+- **Why:** This is CRUD with a lot of workflow state. The main risks were hidden business logic and a sprawl of per-type request code.
+- **Review notes:** The shared aggregate held up. All four categories go through the same services and the same engine. The repository was committed with its configs at the root and its source under `zz4/`, so the root configs point at paths that do not exist.
 
-## Stage 3 — Dynamic form and workflow config
-- Built: [src/lib/validation/workflow-schemas.ts](/c:/Users/Owner/Desktop/zz4/src/lib/validation/workflow-schemas.ts), [src/lib/workflows/engine.ts](/c:/Users/Owner/Desktop/zz4/src/lib/workflows/engine.ts), [src/services/requestTemplateService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestTemplateService.ts), and [src/repositories/requestTemplateRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/requestTemplateRepository.ts).
-- Decisions made: store forms and workflows as validated JSON on version rows, then materialize stages at submission time.
-- Why: it keeps admin tooling flexible without making historical requests dependent on the latest config.
+## Stage 2: Persistence and auth backbone
+- **Built:** `zz4/prisma/schema.prisma`, `zz4/prisma/seed.ts`, `zz4/src/lib/db.ts`, `zz4/src/lib/auth/session.ts`, `zz4/src/lib/auth/permissions.ts`.
+- **Decisions:** Signed cookie sessions using `jose` JWTs instead of an auth framework. Explicit role permissions from day one.
+- **Review notes:**
+  - The JWT approach is clear and fails closed.
+  - The trade-offs are that roles go stale for up to 12 hours, logout does not revoke anything, and the secret has a default.
+  - `db.ts` uses `getRequiredEnv("DATABASE_URL")`, which fails fast. `AUTH_SECRET` and `WORKER_SHARED_SECRET` use `getDevSafeEnv`, which falls back to defaults. That is inconsistent.
+  - Four of the eight permissions are never enforced.
 
-## Stage 4 — Request and approval domain
-- Built: [src/services/requestService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestService.ts), [src/services/approvalService.ts](/c:/Users/Owner/Desktop/zz4/src/services/approvalService.ts), [src/repositories/requestRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/requestRepository.ts), and [src/repositories/approvalRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/approvalRepository.ts).
-- Decisions made: service-layer authorization, repository-layer scoping, and transaction boundaries around submission and stage decisions.
-- Why: this is where enterprise CRUD systems usually decay into “just update a row,” so the boundaries had to stay explicit.
+## Stage 3: Dynamic form and workflow configuration
+- **Built:** `zz4/src/lib/validation/workflow-schemas.ts`, `zz4/src/lib/workflows/engine.ts`, `zz4/src/services/requestTemplateService.ts`, `zz4/src/repositories/requestTemplateRepository.ts`.
+- **Decision:** Store forms and workflows as validated JSON on version rows, and materialize stages at submission.
+- **Review notes:**
+  - Materialization works as designed.
+  - Template-save validation does not check that conditions reference real fields. That check only runs at submit.
+  - `minApprovals` is accepted in the config and stored, but never enforced.
 
-## Stage 5 — UI and client data flow
-- Built: pages under [src/app](/c:/Users/Owner/Desktop/zz4/src/app), hooks in [src/hooks](/c:/Users/Owner/Desktop/zz4/src/hooks), and major panels in [src/components](/c:/Users/Owner/Desktop/zz4/src/components).
-- Decisions made: React Query over thin REST routes; config-driven form rendering rather than template-specific React forms.
-- Why: the frontend should reveal the backend model instead of obscuring it with duplicated state or hidden business rules.
+## Stage 4: Request and approval domain
+- **Built:** `requestService.ts`, `approvalService.ts`, `requestRepository.ts`, `approvalRepository.ts`.
+- **Decisions:** Authorization in the service layer, scoping in the repository layer, and transactions around submission and decisions.
+- **Review notes:**
+  - The transactions wrap the writes but not the checks.
+  - There is no self-approval rule.
+  - Unpublished versions can be used for new requests.
+  - Rejection leaves later stages pending, so they keep appearing in queues.
 
-## Stage 6 — Verification and docs
-- Built: tests in [src/test](/c:/Users/Owner/Desktop/zz4/src/test) and the architecture/learning docs under [docs](/c:/Users/Owner/Desktop/zz4/docs).
-- Decisions made: light but load-bearing tests plus flow-first docs tied to real files and functions.
-- Why: the project is meant to teach how stronger engineers read systems through code paths, not just how they ship screens.
+## Stage 5: UI and client data flow
+- **Built:** Pages, hooks, and panels, with config-driven form rendering.
+- **Review notes:** The UI checks mirror the server for deciding. For editing they are stricter than the server, which lets admins edit drafts.
 
-## Major Decisions
+## Stage 6: Verification and docs
+- **Built:** Four Vitest tests and the docs.
+- **Review notes:**
+  - The route test runs the real permission path, which is a good choice.
+  - There are no positive-path tests and no transition tests beyond the DRAFT gate.
+  - The original docs linked to absolute paths on one machine (`/c:/Users/Owner/Desktop/zz4/...`). This revision replaced them with repository-relative paths.
 
-### Decision: Shared request aggregate vs per-request-type tables
-- Why this matters: It determines how much code gets duplicated across access, purchase, onboarding, and policy-exception flows.
-- Options considered:
-- Separate tables per request type. Pro: each table can be tailored. Con: approval logic, audit logic, and reporting fragment quickly.
-- One giant JSON blob with minimal structure. Pro: fastest to start. Con: validation and queryability collapse under growth.
-- Shared `Request` aggregate plus versioned form/workflow config. Pro: common lifecycle, common reporting, common audit path. Con: requires a stronger validation layer.
-- Choice: shared `Request` aggregate with `RequestTemplate` and `TemplateVersion`.
-- Why chosen: it preserves a consistent workflow engine and API surface while still allowing each request type to vary through configuration.
-- Junior/mid/senior lens: a junior often optimizes for the easiest first screen; a mid-level engineer notices duplicate CRUD paths; a senior cares that the tenth request type should not require a new approval subsystem.
+---
 
-### Decision: Prisma vs Drizzle
-- Why this matters: the database layer is central in a workflow app with transactions, enums, and rich relation graphs.
-- Options considered:
-- Prisma. Pro: readable schema, relation ergonomics, straightforward client generation. Con: more abstraction and runtime weight.
-- Drizzle. Pro: SQL-like control. Con: more manual work for this many relation-heavy teaching examples.
-- Choice: Prisma.
-- Why chosen: the schema and repository layers are easier for a junior-to-mid engineer to read and extend in this project shape.
-- Junior/mid/senior lens: a junior sees “fewer lines”; a mid-level engineer notices migration and relation ergonomics; a senior notices how fast the team can review risky data-boundary changes.
+## Major decisions
 
-### Decision: REST APIs vs tRPC
-- Why this matters: it shapes how clearly the boundary between route, validation, service, and repository is exposed.
-- Options considered:
-- REST. Pro: explicit HTTP surface, easy to trace, works well with React Query. Con: more DTO wiring.
-- tRPC. Pro: tight client/server typing. Con: hides some HTTP boundary decisions that are worth teaching in this project.
-- Choice: REST.
-- Why chosen: the learning goal benefits from visible route files, explicit request schemas, and traceable API flows.
-- Junior/mid/senior lens: a junior notices the extra boilerplate, a mid-level engineer notices the clearer separation, and a senior notices how much easier incidents are to debug with explicit boundaries.
+### Shared request aggregate vs per-type tables
+- **Options:**
+  - Separate tables per type: tailored, but fragmented.
+  - A single JSON blob: fast, but hard to validate.
+  - A shared `Request` plus versioned config.
+- **Choice:** Shared `Request` with `RequestTemplate` and `TemplateVersion`.
+- **Junior / mid / senior:**
+  - A junior optimizes the first screen.
+  - A mid-level engineer notices duplicated CRUD.
+  - A senior wants the tenth request type to need no new approval subsystem.
+- **Review notes:** Achieved. Adding a template is just data, as the seed's four templates show.
 
-### Decision: No multi-tenancy in v1
-- Why this matters: tenant scoping changes every data access boundary if included.
-- Options considered:
-- Add tenants now. Pro: future-proof for SaaS. Con: complexity not justified by the stated internal-product scope.
-- Single-organization app with tenant-ready boundaries. Pro: simpler v1 and still extensible later. Con: requires disciplined ownership scoping.
-- Choice: single-organization app without `tenantId`.
-- Why chosen: the requirement describes an enterprise internal workflow app, not a multi-org SaaS platform.
-- Junior/mid/senior lens: a junior may ignore future expansion entirely, a mid-level engineer thinks about adding `tenantId` later, and a senior designs repository/session boundaries so that future change stays bounded.
+### Prisma vs Drizzle
+- **Choice:** Prisma 7 with the pg adapter.
+- **Review notes:** Relations and nested includes keep `findById` readable (`zz4/src/repositories/requestRepository.ts:62-94`). The cost is over-fetching: every detail load pulls all stages, decisions, and audit logs.
+
+### REST vs tRPC
+- **Choice:** REST.
+- **Review notes:**
+  - Every route is short and identical in shape.
+  - `handleRoute` always returns 200 on success.
+  - It never logs unexpected errors.
+
+### No multi-tenancy in v1
+- **Choice:** Single organization.
+- **Review notes:** The documented retrofit list is accurate. Add `User` and the globally unique keys (`email`, `key`, `requestNumber`) to it.
+
+---
 
 ## PR Slices
 
-### Slice 1 — Auth, schema, and environment backbone
-- Purpose in one sentence: establish persistence, auth, and environment wiring before feature code lands.
-- Novel logic files: [prisma/schema.prisma](/c:/Users/Owner/Desktop/zz4/prisma/schema.prisma), [prisma/seed.ts](/c:/Users/Owner/Desktop/zz4/prisma/seed.ts), [src/lib/db.ts](/c:/Users/Owner/Desktop/zz4/src/lib/db.ts), [src/lib/auth/session.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/session.ts), [src/lib/auth/permissions.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/permissions.ts)
-- Reviewer focus: verify model relationships and enums in [prisma/schema.prisma](/c:/Users/Owner/Desktop/zz4/prisma/schema.prisma); verify fail-closed token handling in [src/lib/auth/session.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/session.ts); verify the Prisma adapter and pooled client in [src/lib/db.ts](/c:/Users/Owner/Desktop/zz4/src/lib/db.ts).
-- Strong reviewer flag: a junior may approve default auth secrets or connection handling without asking how invalid tokens fail.
+### Slice 1: Auth, schema, and environment backbone
+- **Files:** `zz4/prisma/schema.prisma`, `zz4/prisma/seed.ts`, `zz4/src/lib/db.ts`, `zz4/src/lib/auth/session.ts`, `zz4/src/lib/auth/permissions.ts`.
+- **Reviewer focus:** Relations and enums, fail-closed token handling, and the pooled client.
+- **Strong reviewer flag:**
+  - Default secrets.
+  - Unused enum values (`CANCELLED`, `SKIPPED`).
+  - Audit-log cascade on request delete.
+  - Only one seeded user has a manager.
 
-### Slice 2 — Dynamic template and workflow configuration
-- Purpose in one sentence: make request types configurable without making historical requests mutable.
-- Novel logic files: [src/lib/validation/workflow-schemas.ts](/c:/Users/Owner/Desktop/zz4/src/lib/validation/workflow-schemas.ts), [src/lib/workflows/engine.ts](/c:/Users/Owner/Desktop/zz4/src/lib/workflows/engine.ts), [src/services/requestTemplateService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestTemplateService.ts), [src/repositories/requestTemplateRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/requestTemplateRepository.ts)
-- Reviewer focus: verify config validation refinements in [src/lib/validation/workflow-schemas.ts](/c:/Users/Owner/Desktop/zz4/src/lib/validation/workflow-schemas.ts); verify stage materialization rules in [src/lib/workflows/engine.ts](/c:/Users/Owner/Desktop/zz4/src/lib/workflows/engine.ts); verify archive-then-publish behavior in [src/services/requestTemplateService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestTemplateService.ts).
-- Strong reviewer flag: a junior may approve “publish” logic that updates the old version in place.
+### Slice 2: Dynamic template and workflow configuration
+- **Files:** `workflow-schemas.ts`, `engine.ts`, `requestTemplateService.ts`, `requestTemplateRepository.ts`.
+- **Reviewer focus:** Config refinements, materialization rules, and archive-then-publish.
+- **Strong reviewer flag:**
+  - Condition fields are not validated when the template is saved.
+  - `minApprovals` is ignored.
+  - `publishVersion` ignores template ownership and current status.
 
-### Slice 3 — Request aggregate and access scoping
-- Purpose in one sentence: implement request CRUD with explicit ownership and approver visibility rules.
-- Novel logic files: [src/services/requestService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestService.ts), [src/repositories/requestRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/requestRepository.ts), [src/lib/auth/guards.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/guards.ts), [src/app/api/requests/route.ts](/c:/Users/Owner/Desktop/zz4/src/app/api/requests/route.ts)
-- Reviewer focus: verify the list-scoping query in [src/repositories/requestRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/requestRepository.ts); verify `assertRequestAccess()` and `canEditDraft()` in [src/lib/auth/guards.ts](/c:/Users/Owner/Desktop/zz4/src/lib/auth/guards.ts); verify template-version matching in [src/services/requestService.ts](/c:/Users/Owner/Desktop/zz4/src/services/requestService.ts).
-- Strong reviewer flag: a junior may approve an access check that covers submitters but forgets pending approvers.
+### Slice 3: Request aggregate and access scoping
+- **Files:** `requestService.ts`, `requestRepository.ts`, `guards.ts`, `zz4/src/app/api/requests/route.ts`.
+- **Reviewer focus:** List scoping, `assertRequestAccess`, `canEditDraft`, and template/version matching.
+- **Strong reviewer flag:** A version-status check is missing, and `category` drift on `updateDraft`.
 
-### Slice 4 — Approval transitions and async notifications
-- Purpose in one sentence: add reviewer decisions, request finalization, and outbox-backed notifications.
-- Novel logic files: [src/services/approvalService.ts](/c:/Users/Owner/Desktop/zz4/src/services/approvalService.ts), [src/repositories/approvalRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/approvalRepository.ts), [src/services/notificationService.ts](/c:/Users/Owner/Desktop/zz4/src/services/notificationService.ts), [src/app/api/worker/notifications/route.ts](/c:/Users/Owner/Desktop/zz4/src/app/api/worker/notifications/route.ts)
-- Reviewer focus: verify current-stage-only decisions in [src/services/approvalService.ts](/c:/Users/Owner/Desktop/zz4/src/services/approvalService.ts); verify decision persistence in [src/repositories/approvalRepository.ts](/c:/Users/Owner/Desktop/zz4/src/repositories/approvalRepository.ts); verify worker authentication and retry handling in [src/app/api/worker/notifications/route.ts](/c:/Users/Owner/Desktop/zz4/src/app/api/worker/notifications/route.ts).
-- Strong reviewer flag: a junior may approve a decision path that checks role but not the specific stage assignment.
+### Slice 4: Approval transitions and async notifications
+- **Files:** `approvalService.ts`, `approvalRepository.ts`, `notificationService.ts`, the worker route.
+- **Reviewer focus:** Only the current stage can be decided, decisions are persisted, and the worker is authenticated.
+- **Strong reviewer flag:**
+  - Self-approval.
+  - Unguarded stage updates.
+  - Downstream stages stay pending after a rejection.
+  - The worker secret uses a non-constant-time compare.
+  - No job leasing.
 
-### Slice 5 — UI and teaching docs
-- Purpose in one sentence: expose the backend model through a usable frontend and finish the code-anchored docs.
-- Novel logic files: [src/components/requests/request-detail-panel.tsx](/c:/Users/Owner/Desktop/zz4/src/components/requests/request-detail-panel.tsx), [src/components/admin/template-admin-panel.tsx](/c:/Users/Owner/Desktop/zz4/src/components/admin/template-admin-panel.tsx), [docs/architecture/request-lifecycle.md](/c:/Users/Owner/Desktop/zz4/docs/architecture/request-lifecycle.md), [docs/learning/flow-traces.md](/c:/Users/Owner/Desktop/zz4/docs/learning/flow-traces.md)
-- Reviewer focus: verify UI actions map cleanly to the API routes in [src/components/requests/request-detail-panel.tsx](/c:/Users/Owner/Desktop/zz4/src/components/requests/request-detail-panel.tsx); verify template admin only creates new versions in [src/components/admin/template-admin-panel.tsx](/c:/Users/Owner/Desktop/zz4/src/components/admin/template-admin-panel.tsx); verify docs point to real functions and paths in [docs/learning/flow-traces.md](/c:/Users/Owner/Desktop/zz4/docs/learning/flow-traces.md).
-- Strong reviewer flag: a junior may approve docs that sound right but are not actually traceable to the code.
+### Slice 5: UI and teaching docs
+- **Files:** `request-detail-panel.tsx`, `template-admin-panel.tsx`, `docs/**`.
+- **Reviewer focus:** UI actions map to APIs, and the docs point to real functions.
+- **Strong reviewer flag:** Machine-specific absolute links in the docs.
+
+---
+
+## Senior review summary (ranked)
+
+1. **Self-approval is possible.** `canActOnStage` does not exclude the submitter (`zz4/src/lib/auth/guards.ts:74-83`).
+2. **New requests can use unpublished template versions** (`zz4/src/services/requestService.ts:91-99`). This bypasses whatever workflow the admin actually published.
+3. **Concurrent approvals double-commit.** `markStageApproved` and the request updates do not guard on the current status (`zz4/src/repositories/approvalRepository.ts:62-70`, `zz4/src/repositories/requestRepository.ts:142-168`).
+4. **Rejected requests stay in approvers' queues**, because downstream stages remain PENDING (`zz4/src/services/approvalService.ts:78-80`).
+5. **`minApprovals` is a dead configuration field.**
+6. **Auth hardening:** default JWT and worker secrets, roles stale for up to 12 hours, and silent 500s (`zz4/src/lib/http/responses.ts:6-16`).
+7. **The repository layout does not run as committed.** The root configs point at `./src` and `prisma/`, which live under `zz4/`.
